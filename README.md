@@ -86,7 +86,7 @@ Required endpoints:
 - `GET /challenges/current-or-upcoming`
 - `GET /challenges/{challengeID}/leaderboards/latest?kind=week`
 - `GET /challenges/{challengeID}/leaderboard-messages?kind=week|month|final`
-- `GET /health-export?action=missing-dates&user_id=<userID>&startDate=YYYY-MM-DD&endDate=YYYY-MM-DD`
+- `GET /health-export?action=missing-dates&user_id=<userID>&startDate=YYYY-MM-DD&endDate=YYYY-MM-DD&todayDate=YYYY-MM-DD`
 - `POST /health-export`
 
 The Scores tab shows a running tally from the latest leaderboard endpoint. Historical leaderboard sections show only persisted AI message documents from `leaderboard-messages`, returned either as an array or a wrapper such as `{ "messages": [...] }`, `{ "items": [...] }`, or `{ "rows": [...] }`.
@@ -121,14 +121,14 @@ def main(req: func.HttpRequest) -> func.HttpResponse:
 
 HealthKit requires a real iPhone, an Apple Developer account, and the HealthKit capability for the app identifier. The Expo config includes the HealthKit plugin and `UIBackgroundModes: ["fetch"]`.
 
-iOS decides when background fetch runs, so exports are automatic but not guaranteed to run at an exact interval or exactly at midnight. The app handles this by exporting complete local calendar days only. When iOS wakes the app, it uploads the previous 7 complete days as one batch, and the Azure API should upsert records by `user_id` and `date`.
+iOS decides when background fetch runs, so exports are automatic but not guaranteed to run at an exact interval or exactly at midnight. When iOS wakes the app, it uploads the last 6 complete local calendar days plus today's partial data as one batch. The Azure API should upsert records by `user_id` and `date`, so today's row can be updated throughout the day.
 
-Use **Upload Missing Dates** after setup to ask Azure which complete dates are missing in Cosmos DB, then upload only those missing daily payloads. The earliest manual upload date is configured in [src/manualExportConfig.ts](c:/Users/jlond/Documents/Programming/iOS/health-data-export/src/manualExportConfig.ts).
+Use **Sync Missing Dates** after setup to ask Azure which dates are missing or refreshable in Cosmos DB, then upload every date returned by the API. The lookup includes `todayDate` from the phone's local calendar date, so a Saturday evening manual sync can refresh today's partial data up to the current time even if today's row already exists. The earliest manual sync date is configured in [src/manualExportConfig.ts](c:/Users/jlond/Documents/Programming/iOS/health-data-export/src/manualExportConfig.ts).
 
 The Azure Function must support this lookup:
 
 ```http
-GET /health-export?action=missing-dates&user_id=Jack&startDate=2026-01-01&endDate=2026-05-02
+GET /health-export?action=missing-dates&user_id=Jack&startDate=2026-01-01&endDate=2026-05-10&todayDate=2026-05-10
 Authorization: Bearer <token>
 ```
 
@@ -136,9 +136,8 @@ Expected response:
 
 ```json
 {
-  "missingDates": ["2026-04-29", "2026-05-01"]
+  "missingDates": ["2026-04-29", "2026-05-10"]
 }
 ```
 
-The app then uploads the returned dates as a list of daily payloads.
-Manual missing-date upload is capped at 31 days per tap.
+The app then uploads every returned date as a list of daily payloads. Past dates are complete local calendar days; today's row is partial through the current time and can be safely upserted repeatedly.

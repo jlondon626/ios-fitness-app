@@ -265,6 +265,7 @@ export async function getMissingHealthDates(
   userID: string,
   startDate: string,
   endDate: string,
+  todayDate: string,
 ): Promise<string[]> {
   const response = await apiRequest<{ missingDates?: unknown }>("/health-export", {
     query: {
@@ -272,6 +273,7 @@ export async function getMissingHealthDates(
       user_id: userID,
       startDate,
       endDate,
+      todayDate,
     },
   });
 

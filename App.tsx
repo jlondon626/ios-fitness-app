@@ -1,4 +1,5 @@
 import { StatusBar } from "expo-status-bar";
+import * as SplashScreen from "expo-splash-screen";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -46,6 +47,8 @@ import {
   LeaderboardRow,
   UserProfile,
 } from "./src/types";
+
+void SplashScreen.preventAutoHideAsync();
 
 type StatusTone = "neutral" | "success" | "error";
 type MainTab = "leaderboard" | "user" | "challenge" | "export";
@@ -644,6 +647,12 @@ export default function App() {
     hydrate();
   }, [loadUserApp, showStatus]);
 
+  useEffect(() => {
+    if (!loading) {
+      void SplashScreen.hideAsync();
+    }
+  }, [loading]);
+
   async function refreshUsers() {
     setBusy(true);
     try {
@@ -801,11 +810,11 @@ export default function App() {
     setBusy(true);
     try {
       const results = await exportMissingDailyHealthData();
-      const uploadedDays = results.reduce((total, result) => total + result.payload.length, 0);
+      const syncedDays = results.reduce((total, result) => total + result.payload.length, 0);
       showStatus(
-        uploadedDays > 0
-          ? `Uploaded ${uploadedDays} missing day${uploadedDays === 1 ? "" : "s"}.`
-          : `No missing complete days found since ${MANUAL_EXPORT_START_DATE}.`,
+        syncedDays > 0
+          ? `Synced ${syncedDays} day${syncedDays === 1 ? "" : "s"}.`
+          : `No missing or refreshable days found since ${MANUAL_EXPORT_START_DATE}.`,
         "success",
       );
     } catch (error) {
@@ -829,7 +838,7 @@ export default function App() {
         await registerBackgroundExport();
         setAutoExportEnabled(true);
         showStatus(
-          "Auto export enabled. iOS will periodically send the last 7 complete days.",
+          "Auto export enabled. iOS will periodically send the last 6 complete days plus today so far.",
           "success",
         );
       }
@@ -883,12 +892,7 @@ export default function App() {
   }, [challenge, loadRunningTally, showStatus]);
 
   if (loading) {
-    return (
-      <SafeAreaView style={styles.loadingScreen}>
-        <ActivityIndicator />
-        <Text style={styles.loadingText}>Preparing Ash vs Jack...</Text>
-      </SafeAreaView>
-    );
+    return null;
   }
 
   return (
@@ -1629,7 +1633,7 @@ function ExportSettingsTab({
         onPress={onManualUpload}
         style={[styles.primaryButton, busy && styles.disabledButton]}
       >
-        <Text style={styles.primaryButtonText}>{busy ? "Working..." : "Upload Missing Dates"}</Text>
+        <Text style={styles.primaryButtonText}>{busy ? "Working..." : "Sync Missing Dates"}</Text>
       </Pressable>
       <Pressable
         disabled={busy}
@@ -1642,8 +1646,9 @@ function ExportSettingsTab({
         </Text>
       </Pressable>
       <Text style={styles.mutedText}>
-        Manual upload checks Cosmos for missing dates since {MANUAL_EXPORT_START_DATE}. Auto export
-        sends the last 7 complete days whenever iOS wakes the background task.
+        Manual sync checks Cosmos for missing dates since {MANUAL_EXPORT_START_DATE}, and refreshes
+        today so far when the backend returns it. Auto export sends the last 6 complete days plus today so far whenever iOS
+        wakes the background task.
       </Text>
     </View>
   );

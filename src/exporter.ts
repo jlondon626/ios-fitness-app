@@ -5,7 +5,6 @@ import { MANUAL_EXPORT_START_DATE } from "./manualExportConfig";
 import { ExportResult, HealthExportPayload } from "./types";
 
 const MAX_DAILY_CATCHUP_DAYS = 7;
-const MAX_MANUAL_MISSING_DAYS = 31;
 
 type ExportSettings = {
   userID: string;
@@ -35,17 +34,24 @@ function startOfToday(): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate());
 }
 
-function yesterdayKey(): string {
-  return toLocalDateKey(addDays(startOfToday(), -1));
+function todayKey(): string {
+  return toLocalDateKey(startOfToday());
 }
 
 function isAfterLocalDate(left: string, right: string): boolean {
   return fromLocalDateKey(left).getTime() > fromLocalDateKey(right).getTime();
 }
 
-function dayWindow(localDate: string): { startDate: string; endDate: string } {
+function dayWindow(
+  localDate: string,
+  options: { allowPartialToday?: boolean } = {},
+): { startDate: string; endDate: string } {
   const start = fromLocalDateKey(localDate);
-  const end = addDays(start, 1);
+  const now = new Date();
+  const end =
+    options.allowPartialToday && toLocalDateKey(now) === localDate
+      ? now
+      : addDays(start, 1);
 
   return {
     startDate: start.toISOString(),
@@ -91,9 +97,10 @@ async function getMissingDates(
   settings: ExportSettings,
   startDate: string,
   endDate: string,
+  todayDate: string,
 ): Promise<string[]> {
   const uniqueDates = new Set<string>();
-  const missingDates = await getMissingHealthDates(settings.userID, startDate, endDate);
+  const missingDates = await getMissingHealthDates(settings.userID, startDate, endDate, todayDate);
   for (const value of missingDates) {
     validateLocalDate(value);
     if (isInDateRange(value, startDate, endDate)) {
@@ -101,14 +108,15 @@ async function getMissingDates(
     }
   }
 
-  return Array.from(uniqueDates).sort().slice(0, MAX_MANUAL_MISSING_DAYS);
+  return Array.from(uniqueDates).sort();
 }
 
 async function exportCompleteDay(
   settings: ExportSettings,
   localDate: string,
+  options: { allowPartialToday?: boolean } = {},
 ): Promise<HealthExportPayload> {
-  const { startDate, endDate } = dayWindow(localDate);
+  const { startDate, endDate } = dayWindow(localDate, options);
   return buildHealthPayload(
     settings.userID,
     startDate,
@@ -123,16 +131,21 @@ export async function exportMissingDailyHealthData(): Promise<ExportResult[]> {
 
   validateLocalDate(MANUAL_EXPORT_START_DATE);
 
-  const finalDate = yesterdayKey();
-  if (isAfterLocalDate(MANUAL_EXPORT_START_DATE, finalDate)) {
+  const todayDate = todayKey();
+  if (isAfterLocalDate(MANUAL_EXPORT_START_DATE, todayDate)) {
     return [];
   }
 
-  const missingDates = await getMissingDates(settings, MANUAL_EXPORT_START_DATE, finalDate);
+  const missingDates = await getMissingDates(
+    settings,
+    MANUAL_EXPORT_START_DATE,
+    todayDate,
+    todayDate,
+  );
   const payloads: HealthExportPayload[] = [];
 
   for (const localDate of missingDates) {
-    payloads.push(await exportCompleteDay(settings, localDate));
+    payloads.push(await exportCompleteDay(settings, localDate, { allowPartialToday: true }));
   }
 
   if (payloads.length === 0) {
@@ -150,7 +163,7 @@ export async function exportCompletedDailyHealthData(): Promise<ExportResult[]> 
   const settings = await getExportSettings();
   await requestHealthPermissions();
 
-  const finalDate = yesterdayKey();
+  const finalDate = todayKey();
   const firstDate = toLocalDateKey(addDays(fromLocalDateKey(finalDate), -(MAX_DAILY_CATCHUP_DAYS - 1)));
 
   const payloads: HealthExportPayload[] = [];
@@ -159,7 +172,7 @@ export async function exportCompletedDailyHealthData(): Promise<ExportResult[]> 
     !isAfterLocalDate(date, finalDate);
     date = toLocalDateKey(addDays(fromLocalDateKey(date), 1))
   ) {
-    payloads.push(await exportCompleteDay(settings, date));
+    payloads.push(await exportCompleteDay(settings, date, { allowPartialToday: true }));
   }
 
   const response = await postHealthExport(payloads);
